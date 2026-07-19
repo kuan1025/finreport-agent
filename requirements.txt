@@ -1,0 +1,9 @@
+pymupdf~=1.24        # PDF
+psycopg[binary]~=3.2 # PostgreSQL
+pgvector~=0.3        # psycopg | vector data type
+pydantic-settings~=2.6  # enable to read .env
+sentence-transformers~=3.3   # local embedding models (HuggingFace)
+langgraph~=1.2
+langchain~=1.3
+langchain-google-genai~=4.2
+langchain-ollama ~=1.1.0
