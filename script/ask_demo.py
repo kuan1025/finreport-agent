@@ -7,6 +7,7 @@ graph = build_graph()
 for q in [
     "What was Apple's total net sales in fiscal 2022?",
     "What percentage of Apple's fiscal 2022 total net sales came from Services?",
+    "What are the main risk factors Apple discusses?",
 ]:
     print(f"\n{'='*60}\nQ: {q}")
     for step in graph.stream(AgentState(question=q)):

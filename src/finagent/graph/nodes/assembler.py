@@ -33,7 +33,7 @@ def assemble(state: AgentState) -> dict:
     calc_text = (f"\n\nComputed result (from verified Python execution):\n"
                  f"{state.calc_result}\nplan: {state.plan}"
                  if state.calc_result else "")
-    llm = get_llm("strong").with_structured_output(AnswerDraft)
+    llm = get_llm(state.model_tier).with_structured_output(AnswerDraft)
     draft: AnswerDraft = llm.invoke([
         ("system", SYSTEM),
         ("human", f"Evidence:\n{evidence_text}\n\n Calculation: \n{calc_text}\n\n Question: {state.question}"),

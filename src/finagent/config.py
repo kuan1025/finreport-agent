@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
 
+    # MODEL_STRONG: str = "google_genai:gemini-3.5-flash"
     MODEL_STRONG: str = "google_genai:gemini-3.1-flash-lite"
     MODEL_CHEAP: str = "google_genai:gemini-3.1-flash-lite"
     # MODEL_STRONG: str = "ollama:llama3.1"

@@ -19,20 +19,22 @@ class SearchHit:
     is_table: bool
     score: float
 
-def fulltext_search(conn: psycopg.Connection, query: str, top_k: int = 5) -> list[SearchHit]:
+def fulltext_search(conn: psycopg.Connection, query: str, top_k: int = 5, sections: list[str] | None = None) -> list[SearchHit]:
     """Keyword search via PostgreSQL full-text search (tsvector)."""
+
+    sql = """ 
+          SELECT id, section, page, content, is_table, ts_rank(tsv, q) AS score 
+          FROM chunks, websearch_to_tsquery('english', %s) AS q 
+          WHERE tsv @@ q 
+           """
+    params: list = [query]
+    if sections:
+        sql += " AND section = ANY(%s)"
+        params.append(sections)
+    sql += " ORDER BY score DESC LIMIT %s"
+    params.append(top_k)
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, section, page, content, is_table,
-                ts_rank(tsv , q) AS score 
-            FROM chunks , websearch_to_tsquery('english', %s) AS q 
-            WHERE tsv @@ q
-            ORDER BY score DESC 
-            LIMIT %s
-            """,
-            (query, top_k),
-        )
+        cur.execute(sql, params)
         return [SearchHit(*row) for row in cur.fetchall()]
 
 def get_conn() -> psycopg.Connection:
@@ -68,30 +70,40 @@ def insert_chunks(conn: psycopg.Connection, document_id: int,
         )
         return len(rows)
 
-def vector_search(conn: psycopg.Connection, query_vector: list[float],top_k: int = 5 ) -> list[SearchHit]:
+def vector_search(conn: psycopg.Connection, query_vector: list[float],top_k: int = 5
+                  , sections: list[str] | None = None ) -> list[SearchHit]:
     """Semantic search via pgvector cosine distance"""
     register_vector(conn)
-    with conn.cursor() as cur:
-        cur.execute(
-            """
+    sql = """
             SELECT id, section, page, content, is_table,
             1- (embedding <=> %s::vector) AS score 
             FROM chunks 
             WHERE embedding IS NOT NULL 
-            ORDER BY embedding  <=> %s::vector
-            LIMIT %s
-            """,
-            (query_vector, query_vector, top_k),
+        """
+    params: list = [query_vector]
+    if sections:
+        sql += " AND section = ANY(%s)"
+        params.append(sections)
+    sql += " ORDER BY embedding  <=> %s::vector"
+    params.append(query_vector)
+    sql += " LIMIT %s"
+    params.append(top_k)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            sql,
+            params
         )
         return [SearchHit(*row) for row in cur.fetchall()]
 
 
 def hybrid_search(conn: psycopg.Connection, query: str,
                   query_vector: list[float], top_k: int = 8,
-                  k_rrf: int = 60) -> list[SearchHit]:
+                  k_rrf: int = 60,
+                  sections: list[str] | None = None ) -> list[SearchHit]:
     """Fuse keyword and vector results via Reciprocal Rank Fusion."""
-    keyword_hits = fulltext_search(conn, query, top_k=20)
-    vector_hits = vector_search(conn, query_vector, top_k=20)
+    keyword_hits = fulltext_search(conn, query, top_k=20, sections=sections)
+    vector_hits = vector_search(conn, query_vector, top_k=20, sections=sections)
 
     scores: dict[int, float] = {}
     by_id: dict[int , SearchHit] = {}

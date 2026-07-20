@@ -17,7 +17,7 @@ def extract_evidence(state: AgentState) -> dict:
     context = "\n\n---\n\n".join(
         f"[page {c.page} | {c.section}]\n{c.content}" for c in state.chunks
     )
-    llm = get_llm().with_structured_output(EvidenceList)
+    llm = get_llm(state.model_tier).with_structured_output(EvidenceList)
     result = llm.invoke([
         ("system", SYSTEM),
         ("human", f"Excerpts:\n{context}\n\nQuestion: {state.question}"),

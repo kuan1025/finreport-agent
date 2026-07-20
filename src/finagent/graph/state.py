@@ -1,6 +1,8 @@
-from typing import Optional
+from typing import Optional, Literal
 from pydantic import BaseModel, Field
 from finagent.db.store import SearchHit
+
+QuestionType = Literal["lookup", "calculation", "qualitative"]
 
 class Evidence(BaseModel):
     """One extracted figure with its provenance"""
@@ -36,6 +38,13 @@ class AgentState(BaseModel):
     calc_error: Optional[str] = None
     calc_error_history: list[str] = Field(default_factory=list)
     calc_attempts: int = 0
+
+    # Router output
+    question_type: Optional[QuestionType] = None
+    model_tier: Literal["cheap", "strong"] = "strong"
+
+    # navigator output
+    target_sections: list[str] = Field(default_factory=list)
 
 
 
