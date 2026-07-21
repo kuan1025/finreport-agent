@@ -1,13 +1,17 @@
 """Node: generate Python code from the plan and execute it in a
 restricted namespace, feeding errors back for self-repair."""
 import re
-import traceback
+
 from typing import Optional
 import ast
 
 
 from finagent.graph.llm import get_llm
 from finagent.graph.state import AgentState
+import json
+import subprocess
+import sys
+import textwrap
 
 SYSTEM = """Write plain Python code that implements the calculation plan \
 using the evidence values. Rules: use only literals and arithmetic; \
@@ -26,14 +30,21 @@ _MATH_CONSTANTS = {0, 1, 2, 100, 1000, 1_000_000}
 
 
 def _evidence_numbers(state: AgentState) -> set[float]:
-    """All numeric values present in the evidence, normalized."""
+    """All numeric values present in the evidence, normalized.
+    Percent values are admitted in both forms (64 and 0.64)."""
     numbers: set[float] = set()
     for e in state.evidence:
-        cleaned = e.value.replace(",", "").replace("$", "").strip()
+        raw = f"{e.value} {e.unit or ''}"
+        is_percent = "%" in raw
+        cleaned = (e.value.replace(",", "").replace("$", "")
+                   .replace("%", "").strip())
         try:
-            numbers.add(float(cleaned))
+            v = float(cleaned)
         except ValueError:
-            pass
+            continue
+        numbers.add(v)
+        if is_percent:
+            numbers.add(round(v / 100, 10))   # 64% may legitimately appear as 0.64
     return numbers
 
 
@@ -65,16 +76,48 @@ def _strip_fences(text: str) -> str:
         return match.group(1).strip()
     return text.strip()
 
-def _execute(code: str)-> tuple[Optional[str], Optional[str]]:
-    """Run code in a restricted namespace. Returns (result, error)."""
-    namespace: dict = {}
+# Runs in a FRESH interpreter (-I): no parent imports, ~100ms startup.
+_RUNNER = textwrap.dedent("""
+    import builtins, json, sys, traceback
+    ALLOWED = {n: getattr(builtins, n)
+               for n in ("abs", "round", "min", "max", "sum", "len",
+                         "float", "int", "pow", "print")}
+    code = sys.stdin.read()
+    ns = {}
     try:
-        exec(code,{"__builtins__": _ALLOWED_BUILTINS}, namespace)
+        exec(code, {"__builtins__": ALLOWED}, ns)
     except Exception:
-        return None, traceback.format_exc()
-    if "result" not in namespace:
-        return None, "Code ran but did not assign a variable named `result`."
-    return str(namespace["result"]), None
+        print(json.dumps({"error": traceback.format_exc(limit=2)}))
+        sys.exit(0)
+    if "result" not in ns:
+        print(json.dumps({"error": "Code ran but did not assign a "
+                                   "variable named `result`."}))
+    else:
+        print(json.dumps({"result": str(ns["result"])}))
+""")
+
+# Legit code is straight-line arithmetic; a clean interpreter starts in
+# ~0.1s, so 5s is >10x headroom over the slowest legitimate run.
+_EXEC_TIMEOUT_S = 5.0
+
+
+def _execute(code: str) -> tuple[Optional[str], Optional[str]]:
+    """Run code in a restricted namespace inside a killable subprocess."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _RUNNER],
+            input=code, capture_output=True, text=True,
+            timeout=_EXEC_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return None, (f"Execution timed out after {_EXEC_TIMEOUT_S}s — "
+                      f"likely an infinite loop. Write straight-line "
+                      f"arithmetic only; no loops.")
+    lines = proc.stdout.strip().splitlines()
+    if not lines:
+        return None, f"Sandbox produced no output. stderr: {proc.stderr[-300:]}"
+    payload = json.loads(lines[-1])          # user print() lines come first
+    return payload.get("result"), payload.get("error")
 
 def run_calculation(state: AgentState) -> dict:
     evidence_text = "\n".join(

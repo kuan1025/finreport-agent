@@ -1,0 +1,12 @@
+[project]
+name = "finagent"
+version = "0.1.0"
+description = "Verifiable financial-report QA agent over SEC 10-K filings"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

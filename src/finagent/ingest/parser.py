@@ -21,7 +21,8 @@ class ParsedChunk:
 
 def _clean(text: str) -> str:
     """Normalize whitespace artifacts from PDF extraction"""
-    return text.replace("\xa0", " ")
+    return (text.replace("\xa0", " ")
+            .replace("\x00", ""))
 
 
 def _detect_section(text: str) -> Optional[str]:

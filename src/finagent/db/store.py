@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from finagent.config import get_settings
 from finagent.ingest.parser import ParsedChunk
-
+import re
 
 @dataclass
 class SearchHit:
@@ -19,7 +19,9 @@ class SearchHit:
     is_table: bool
     score: float
 
-def fulltext_search(conn: psycopg.Connection, query: str, top_k: int = 5, sections: list[str] | None = None) -> list[SearchHit]:
+def fulltext_search(conn: psycopg.Connection, query: str, top_k: int = 5,
+                    sections: list[str] | None = None,
+                    document_id: int | None = None) -> list[SearchHit]:
     """Keyword search via PostgreSQL full-text search (tsvector)."""
 
     sql = """ 
@@ -31,6 +33,9 @@ def fulltext_search(conn: psycopg.Connection, query: str, top_k: int = 5, sectio
     if sections:
         sql += " AND section = ANY(%s)"
         params.append(sections)
+    if document_id:
+        sql += " AND document_id = %s"
+        params.append(document_id)
     sql += " ORDER BY score DESC LIMIT %s"
     params.append(top_k)
     with conn.cursor() as cur:
@@ -39,6 +44,8 @@ def fulltext_search(conn: psycopg.Connection, query: str, top_k: int = 5, sectio
 
 def get_conn() -> psycopg.Connection:
     return psycopg.connect(get_settings().database_url)
+
+_DOC_NAME_RE = re.compile(r"^(.+)_(\d{4})_(10K)$")
 
 
 def insert_document(conn: psycopg.Connection, company: str, doc_type:str , fiscal_year: int) -> int:
@@ -71,7 +78,8 @@ def insert_chunks(conn: psycopg.Connection, document_id: int,
         return len(rows)
 
 def vector_search(conn: psycopg.Connection, query_vector: list[float],top_k: int = 5
-                  , sections: list[str] | None = None ) -> list[SearchHit]:
+                  , sections: list[str] | None = None ,
+                  document_id: int | None = None) -> list[SearchHit]:
     """Semantic search via pgvector cosine distance"""
     register_vector(conn)
     sql = """
@@ -84,6 +92,9 @@ def vector_search(conn: psycopg.Connection, query_vector: list[float],top_k: int
     if sections:
         sql += " AND section = ANY(%s)"
         params.append(sections)
+    if document_id:
+        sql += " AND document_id = %s"
+        params.append(document_id)
     sql += " ORDER BY embedding  <=> %s::vector"
     params.append(query_vector)
     sql += " LIMIT %s"
@@ -100,10 +111,13 @@ def vector_search(conn: psycopg.Connection, query_vector: list[float],top_k: int
 def hybrid_search(conn: psycopg.Connection, query: str,
                   query_vector: list[float], top_k: int = 8,
                   k_rrf: int = 60,
-                  sections: list[str] | None = None ) -> list[SearchHit]:
+                  sections: list[str] | None = None,
+                  document_id: int | None = None) -> list[SearchHit]:
     """Fuse keyword and vector results via Reciprocal Rank Fusion."""
-    keyword_hits = fulltext_search(conn, query, top_k=20, sections=sections)
-    vector_hits = vector_search(conn, query_vector, top_k=20, sections=sections)
+
+
+    keyword_hits = fulltext_search(conn, query, top_k=20, sections=sections, document_id=document_id)
+    vector_hits = vector_search(conn, query_vector, top_k=20, sections=sections, document_id=document_id)
 
     scores: dict[int, float] = {}
     by_id: dict[int , SearchHit] = {}
@@ -115,3 +129,20 @@ def hybrid_search(conn: psycopg.Connection, query: str,
 
     best = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
     return [replace(by_id[cid], score=fused) for cid, fused in best]
+
+
+
+
+def resolve_document_id(conn: psycopg.Connection, doc_name: str) -> Optional[int]:
+    """Map a FinanceBench doc_name to our documents.id, or None."""
+    m = _DOC_NAME_RE.match(doc_name)
+    if not m:
+        return None
+    company, year, doc_type = m.group(1), int(m.group(2)), m.group(3)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id FROM documents WHERE company=%s AND fiscal_year=%s AND doc_type=%s",
+            (company, year, doc_type),
+        )
+        row = cur.fetchone()
+        return row[0] if row else None

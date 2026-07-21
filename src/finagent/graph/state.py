@@ -1,8 +1,11 @@
 from typing import Optional, Literal
 from pydantic import BaseModel, Field
 from finagent.db.store import SearchHit
+import re
 
 QuestionType = Literal["lookup", "calculation", "qualitative"]
+
+
 
 class Evidence(BaseModel):
     """One extracted figure with its provenance"""
@@ -15,6 +18,7 @@ class Evidence(BaseModel):
 class AgentState(BaseModel):
     # input
     question: str
+    doc_name: Optional[str] = None  # e.g. "AMD_2022_10K"; scopes retrieval
     # retriever output # Note!!! incorrect  = []
     chunks: list[SearchHit] = Field(default_factory=list)
     retrieval_attempts: int = 0
@@ -45,6 +49,8 @@ class AgentState(BaseModel):
 
     # navigator output
     target_sections: list[str] = Field(default_factory=list)
+
+    missing_info: Optional[str] = None 
 
 
 
