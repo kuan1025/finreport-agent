@@ -41,7 +41,7 @@ def main() -> None:
 
     with out_path.open("w") as out:
         for i, q in enumerate(questions, 1):
-            time.sleep(10)
+            time.sleep(1)
             t0 = time.time()
             try:
                 final = graph.invoke(AgentState(question=q["question"],
